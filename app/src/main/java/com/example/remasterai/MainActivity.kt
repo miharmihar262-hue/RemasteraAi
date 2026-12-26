@@ -7,7 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -31,7 +34,7 @@ import kotlin.math.roundToInt
 private val BgTop = Color(0xFF191046)
 private val BgMid = Color(0xFF0E2A57)
 private val BgBottom = Color(0xFF0B4A5A)
-private val CardBg = Color(0xFF162749).copy(alpha = 0.86f)
+private val CardBg = Color(0xFF0F1B33).copy(alpha = 0.72f)
 private val CardBorder = Color(0xFF38BDF8).copy(alpha = 0.25f)
 private val AccentCyan = Color(0xFF22D3EE)
 private val AccentViolet = Color(0xFFC084FC)
@@ -52,15 +55,27 @@ class MainActivity : ComponentActivity() {
                     tertiary = AccentViolet
                 )
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(BgTop, BgMid, BgBottom)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Image(
+                        painter = painterResource(id = R.drawable.bg_mihar),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Lapisan gradasi gelap tipis agar foto tetap tampak jelas & teks nyaman dibaca
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF090D1F).copy(alpha = 0.48f),
+                                        Color(0xFF08192D).copy(alpha = 0.56f),
+                                        Color(0xFF061E26).copy(alpha = 0.78f)
+                                    )
+                                )
                             )
-                        )
-                ) {
+                    )
                     RemasterScreen()
                 }
             }
