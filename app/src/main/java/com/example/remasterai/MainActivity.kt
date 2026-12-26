@@ -28,7 +28,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.remasterai.audio.MasteringPreset
 import kotlin.math.roundToInt
 
-// Palet warna studio yang nyaman dan hidup
 private val BgTop = Color(0xFF191046)
 private val BgMid = Color(0xFF0E2A57)
 private val BgBottom = Color(0xFF0B4A5A)
@@ -86,7 +85,7 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
     val saveAudio = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("audio/wav")
     ) { uri: Uri? ->
-        if (uri != null) vm.exportToUri(uri)
+        if (uri != null) vm.renderAndExport(uri)
     }
 
     Column(
@@ -96,7 +95,6 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
             .padding(horizontal = 18.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header Brand: Remaster AI Mihar
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 "Remaster AI Mihar",
@@ -105,7 +103,7 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
                 color = TextMain
             )
             Text(
-                "Studio mastering ringan • 100% offline di HP",
+                "Live EQ Preview • Studio mastering offline di HP",
                 fontSize = 13.sp,
                 color = AccentCyan
             )
@@ -139,7 +137,7 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
             }
         }
 
-        // Kartu 2: Pemutar Audio (Selalu tampil begitu lagu siap, agar enak ukur selera!)
+        // Kartu 2: Pemutar Live (Preset & slider langsung berubah saat diputar!)
         if (state.analysis != null) {
             StudioCard {
                 Row(
@@ -148,10 +146,10 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (state.playingMaster && state.hasRemaster) "Pemutar: Remaster" else "Pemutar: Lagu Asli",
-                        color = TextMain,
+                        if (state.liveEffectEnabled) "Mode: Efek LIVE Aktif" else "Mode: Lagu ASLI (Bypass)",
+                        color = if (state.liveEffectEnabled) AccentEmerald else TextMuted,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 14.sp
                     )
                     Text(
                         "${formatTime(state.positionMs)} / ${formatTime(state.durationMs)}",
@@ -186,30 +184,28 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            if (state.isPlaying) "Pause" else "Play Preview",
+                            if (state.isPlaying) "Pause" else "Play Live",
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    if (state.hasRemaster) {
-                        OutlinedButton(
-                            onClick = { vm.switchAb(!state.playingMaster) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                if (state.playingMaster) "Cek Asli" else "Cek Remaster",
-                                color = TextMain,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
+                    OutlinedButton(
+                        onClick = { vm.toggleLiveAb() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            if (state.liveEffectEnabled) "Cek Asli" else "Cek Efek",
+                            color = TextMain,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
         }
 
-        // Kartu 3: Preset Mastering
+        // Kartu 3: Preset Mastering (langsung ubah suara detik itu juga!)
         StudioCard {
-            Text("Preset Mastering", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("Preset Mastering (Live)", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             MasteringPreset.entries.chunked(2).forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -239,9 +235,9 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
             }
         }
 
-        // Kartu 4: Fine-Tune DSP Sliders
+        // Kartu 4: Fine-Tune DSP Sliders (live!)
         StudioCard {
-            Text("Atur Selera Suara (DSP)", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("Atur Selera Suara (Live)", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             ParamSlider("Bass (90 Hz)", state.params.bassGainDb, -6f..6f, "dB") { v ->
                 vm.updateParams { it.copy(bassGainDb = v) }
             }
@@ -259,9 +255,9 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
             }
         }
 
-        // Tombol Utama: Remaster & Langsung Putar
+        // Tombol Utama: Simpan Hasil Final (DSP Render -> WAV 16-bit)
         Button(
-            onClick = { vm.runRemaster(autoPlay = true) },
+            onClick = { saveAudio.launch("remaster_mihar_${state.sourceName.substringBeforeLast('.')}.wav") },
             enabled = state.analysis != null && !state.isProcessing,
             colors = ButtonDefaults.buttonColors(
                 containerColor = AccentEmerald,
@@ -273,23 +269,10 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
                 .height(54.dp)
         ) {
             Text(
-                if (state.isProcessing) "Memproses..." else "Remaster & Dengarkan",
+                if (state.isProcessing) "Merender WAV..." else "Simpan Hasil Remaster (WAV)",
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 15.sp
             )
-        }
-
-        // Simpan Hasil
-        if (state.hasRemaster) {
-            OutlinedButton(
-                onClick = { saveAudio.launch("remaster_mihar_${state.sourceName.substringBeforeLast('.')}.wav") },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Text("Simpan Hasil (WAV 16-bit)", color = AccentCyan, fontWeight = FontWeight.Bold)
-            }
         }
     }
 }

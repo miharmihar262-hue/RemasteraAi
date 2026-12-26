@@ -2,6 +2,9 @@ package com.example.remasterai
 
 import android.app.Application
 import android.media.MediaPlayer
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.Virtualizer
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -31,7 +34,7 @@ data class RemasterUiState(
     val isProcessing: Boolean = false,
     val statusText: String = "Pilih lagu (MP3 / WAV / M4A) untuk mulai remaster.",
     val hasRemaster: Boolean = false,
-    val playingMaster: Boolean = false,
+    val liveEffectEnabled: Boolean = true,
     val isPlaying: Boolean = false,
     val positionMs: Int = 0,
     val durationMs: Int = 0
@@ -46,6 +49,9 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
     private var masteredFile: File? = null
     private var originalWavFile: File? = null
     private var player: MediaPlayer? = null
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
     private var progressJob: Job? = null
 
     fun loadSong(uri: Uri, displayName: String) {
@@ -55,7 +61,7 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
             sourceName = displayName,
             isProcessing = true,
             hasRemaster = false,
-            playingMaster = false,
+            liveEffectEnabled = true,
             positionMs = 0,
             durationMs = 0,
             statusText = "Membaca & menganalisis spektrum lagu..."
@@ -80,7 +86,7 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
                     params = aiParams,
                     isProcessing = false,
                     durationMs = (analysis.durationSec * 1000f).toInt(),
-                    statusText = "Siap diputar! Coba dengar lagu asli atau langsung Remaster."
+                    statusText = "Siap! Tekan Play lalu ganti preset atau geser slider—suara langsung berubah."
                 )
             }.onFailure { err ->
                 _ui.value = _ui.value.copy(
@@ -98,48 +104,30 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
         } else {
             preset.baseParams
         }
-        _ui.value = _ui.value.copy(selectedPreset = preset, params = nextParams)
+        _ui.value = _ui.value.copy(
+            selectedPreset = preset,
+            params = nextParams,
+            liveEffectEnabled = true,
+            statusText = "Preset aktif: ${preset.label} (Live)"
+        )
+        applyLiveEffects()
     }
 
     fun updateParams(update: (MasteringParams) -> MasteringParams) {
-        _ui.value = _ui.value.copy(params = update(_ui.value.params))
+        _ui.value = _ui.value.copy(
+            params = update(_ui.value.params),
+            liveEffectEnabled = true
+        )
+        applyLiveEffects()
     }
 
-    fun runRemaster(autoPlay: Boolean = false) {
-        val audio = decoded ?: return
-        val params = _ui.value.params
-        val resumePosMs = _ui.value.positionMs
-        stopPlayback()
-        _ui.value = _ui.value.copy(isProcessing = true, statusText = "Memproses remaster DSP...")
-
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val out = RemasterDspEngine.process(
-                        audio.samples, audio.sampleRate, audio.channels, params
-                    )
-                    val outFile = File(getApplication<Application>().cacheDir, "remaster_output.wav")
-                    AudioIo.writeWav16(outFile, out, audio.sampleRate, audio.channels)
-                    outFile
-                }
-            }.onSuccess { file ->
-                masteredFile = file
-                _ui.value = _ui.value.copy(
-                    isProcessing = false,
-                    hasRemaster = true,
-                    playingMaster = true,
-                    statusText = "Remaster selesai! Pakai tombol Asli / Remaster untuk membandingkan."
-                )
-                if (autoPlay) {
-                    playFrom(playMaster = true, startMs = resumePosMs)
-                }
-            }.onFailure { err ->
-                _ui.value = _ui.value.copy(
-                    isProcessing = false,
-                    statusText = "Gagal memproses remaster: ${err.message}"
-                )
-            }
-        }
+    fun toggleLiveAb() {
+        val next = !_ui.value.liveEffectEnabled
+        _ui.value = _ui.value.copy(
+            liveEffectEnabled = next,
+            statusText = if (next) "Mode Live: Efek Remaster AKTIF" else "Mode Live: Lagu ASLI (Bypass)"
+        )
+        applyLiveEffects()
     }
 
     fun togglePlayPause() {
@@ -149,18 +137,15 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
             _ui.value = _ui.value.copy(isPlaying = false)
             return
         }
-        val playMaster = _ui.value.playingMaster && _ui.value.hasRemaster
-        playFrom(playMaster = playMaster, startMs = _ui.value.positionMs)
-    }
+        val target = originalWavFile ?: return
+        if (!target.exists()) return
 
-    fun switchAb(playMaster: Boolean) {
-        if (playMaster && !_ui.value.hasRemaster) return
-        val currentPos = player?.currentPosition ?: _ui.value.positionMs
-        val wasPlaying = _ui.value.isPlaying
-        stopPlayback()
-        _ui.value = _ui.value.copy(playingMaster = playMaster, positionMs = currentPos)
-        if (wasPlaying) {
-            playFrom(playMaster = playMaster, startMs = currentPos)
+        if (player == null) {
+            createPlayer(target, _ui.value.positionMs)
+        } else {
+            player?.start()
+            _ui.value = _ui.value.copy(isPlaying = true)
+            startProgressTicker()
         }
     }
 
@@ -170,10 +155,8 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
         player?.seekTo(clamped)
     }
 
-    private fun playFrom(playMaster: Boolean, startMs: Int) {
-        val target = if (playMaster) masteredFile else originalWavFile
-        if (target == null || !target.exists()) return
-
+    private fun createPlayer(target: File, startMs: Int) {
+        releaseAudioEffects()
         player?.release()
         player = MediaPlayer().apply {
             setDataSource(target.absolutePath)
@@ -183,17 +166,83 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
             }
             prepare()
             val safeDuration = duration.coerceAtLeast(1)
-            val safeStart = startMs.coerceIn(0, safeDuration - 100)
+            val safeStart = startMs.coerceIn(0, (safeDuration - 100).coerceAtLeast(0))
             if (safeStart > 0) seekTo(safeStart)
+            attachLiveEffects(audioSessionId)
             start()
             _ui.value = _ui.value.copy(
-                playingMaster = playMaster,
                 isPlaying = true,
                 durationMs = safeDuration,
                 positionMs = safeStart
             )
         }
         startProgressTicker()
+    }
+
+    private fun attachLiveEffects(sessionId: Int) {
+        runCatching {
+            equalizer = Equalizer(0, sessionId).apply { enabled = _ui.value.liveEffectEnabled }
+        }
+        runCatching {
+            bassBoost = BassBoost(0, sessionId).apply { enabled = _ui.value.liveEffectEnabled }
+        }
+        runCatching {
+            virtualizer = Virtualizer(0, sessionId).apply { enabled = _ui.value.liveEffectEnabled }
+        }
+        applyLiveEffects()
+    }
+
+    private fun applyLiveEffects() {
+        val active = _ui.value.liveEffectEnabled
+        val p = _ui.value.params
+
+        runCatching {
+            equalizer?.let { eq ->
+                eq.enabled = active
+                if (active) {
+                    val range = eq.bandLevelRange
+                    val minMb = range[0].toInt()
+                    val maxMb = range[1].toInt()
+                    val bands = eq.numberOfBands.toInt()
+                    for (b in 0 until bands) {
+                        val centerHz = eq.getCenterFreq(b.toShort()) / 1000 // Hz
+                        val gainDb = when {
+                            centerHz <= 200 -> p.bassGainDb + p.driveAmount * 3f
+                            centerHz <= 3000 -> p.midGainDb
+                            else -> p.airGainDb
+                        }
+                        // 1 dB = 100 millibels, diperkuat sedikit agar perbedaan preset jelas terasa di speaker HP
+                        val mb = (gainDb * 160f).toInt().coerceIn(minMb, maxMb)
+                        eq.setBandLevel(b.toShort(), mb.toShort())
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            bassBoost?.let { bb ->
+                bb.enabled = active && p.bassGainDb > 0f
+                val strength = ((p.bassGainDb / 6f).coerceIn(0f, 1f) * 750f).toInt().toShort()
+                bb.setStrength(strength)
+            }
+        }
+
+        runCatching {
+            virtualizer?.let { vz ->
+                vz.enabled = active && p.stereoWidth > 1.0f
+                val strength = (((p.stereoWidth - 1.0f) / 0.5f).coerceIn(0f, 1f) * 850f).toInt().toShort()
+                vz.setStrength(strength)
+            }
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        runCatching { virtualizer?.release() }
+        equalizer = null
+        bassBoost = null
+        virtualizer = null
     }
 
     private fun startProgressTicker() {
@@ -204,30 +253,52 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
                 if (p.isPlaying) {
                     _ui.value = _ui.value.copy(positionMs = p.currentPosition)
                 }
-                delay(250L)
+                delay(200L)
             }
         }
     }
 
-    fun exportToUri(destUri: Uri) {
-        val src = masteredFile ?: return
+    /**
+     * Render file master final berkualitas tinggi (DSP 32-bit float -> WAV 16-bit)
+     * lalu langsung simpan ke lokasi pilihan user.
+     */
+    fun renderAndExport(destUri: Uri) {
+        val audio = decoded ?: return
+        val params = _ui.value.params
+        _ui.value = _ui.value.copy(isProcessing = true, statusText = "Merender file master WAV...")
+
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openOutputStream(destUri)?.use { out ->
-                        src.inputStream().use { inp -> inp.copyTo(out) }
+                    val out = RemasterDspEngine.process(
+                        audio.samples, audio.sampleRate, audio.channels, params
+                    )
+                    val outFile = File(getApplication<Application>().cacheDir, "remaster_output.wav")
+                    AudioIo.writeWav16(outFile, out, audio.sampleRate, audio.channels)
+                    getApplication<Application>().contentResolver.openOutputStream(destUri)?.use { stream ->
+                        outFile.inputStream().use { inp -> inp.copyTo(stream) }
                     } ?: error("Tidak bisa membuka lokasi simpan.")
+                    outFile
                 }
-            }.onSuccess {
-                _ui.value = _ui.value.copy(statusText = "Berhasil disimpan sebagai WAV 16-bit!")
+            }.onSuccess { file ->
+                masteredFile = file
+                _ui.value = _ui.value.copy(
+                    isProcessing = false,
+                    hasRemaster = true,
+                    statusText = "Berhasil disimpan sebagai WAV 16-bit!"
+                )
             }.onFailure { err ->
-                _ui.value = _ui.value.copy(statusText = "Gagal menyimpan: ${err.message}")
+                _ui.value = _ui.value.copy(
+                    isProcessing = false,
+                    statusText = "Gagal menyimpan: ${err.message}"
+                )
             }
         }
     }
 
     private fun stopPlayback() {
         progressJob?.cancel()
+        releaseAudioEffects()
         player?.release()
         player = null
         _ui.value = _ui.value.copy(isPlaying = false)
