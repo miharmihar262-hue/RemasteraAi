@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -26,11 +28,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.remasterai.audio.MasteringPreset
 import kotlin.math.roundToInt
 
-private val DarkBg = Color(0xFF0E1117)
-private val CardBg = Color(0xFF171C26)
-private val Accent = Color(0xFF4F9CF9)
-private val AccentGreen = Color(0xFF2ECC71)
-private val TextMuted = Color(0xFF9AA4B2)
+// Palet warna studio yang nyaman dan hidup
+private val BgTop = Color(0xFF191046)
+private val BgMid = Color(0xFF0E2A57)
+private val BgBottom = Color(0xFF0B4A5A)
+private val CardBg = Color(0xFF162749).copy(alpha = 0.86f)
+private val CardBorder = Color(0xFF38BDF8).copy(alpha = 0.25f)
+private val AccentCyan = Color(0xFF22D3EE)
+private val AccentViolet = Color(0xFFC084FC)
+private val AccentEmerald = Color(0xFF34D399)
+private val TextMain = Color(0xFFF8FAFC)
+private val TextMuted = Color(0xFFCBD5E1)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,13 +46,22 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = DarkBg,
+                    background = BgTop,
                     surface = CardBg,
-                    primary = Accent,
-                    secondary = AccentGreen
+                    primary = AccentCyan,
+                    secondary = AccentEmerald,
+                    tertiary = AccentViolet
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = DarkBg) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(BgTop, BgMid, BgBottom)
+                            )
+                        )
+                ) {
                     RemasterScreen()
                 }
             }
@@ -76,176 +93,218 @@ fun RemasterScreen(vm: RemasterViewModel = viewModel()) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 18.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            "RemasterAI Studio",
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-        Text(
-            "Engine DSP ringan + AI Auto-Analyzer offline",
-            fontSize = 13.sp,
-            color = TextMuted
-        )
-
-        // Kartu Pilih File
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(state.sourceName, color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text(state.statusText, color = TextMuted, fontSize = 12.sp)
-
-                state.analysis?.let { a ->
-                    Text(
-                        "RMS: ${"%.1f".format(a.rmsDb)} dB  •  Peak: ${"%.1f".format(a.peakDb)} dB  •  Durasi: ${a.durationSec.roundToInt()} dtk",
-                        color = Accent,
-                        fontSize = 12.sp
-                    )
-                }
-
-                Button(
-                    onClick = { pickAudio.launch(arrayOf("audio/*")) },
-                    enabled = !state.isProcessing,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Pilih Lagu (MP3 / WAV / M4A)")
-                }
-            }
-        }
-
-        // Preset Pilihan
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Preset Mastering", color = Color.White, fontWeight = FontWeight.SemiBold)
-                MasteringPreset.entries.chunked(2).forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        row.forEach { preset ->
-                            val selected = preset == state.selectedPreset
-                            if (selected) {
-                                Button(
-                                    onClick = { vm.selectPreset(preset) },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(preset.label, fontSize = 12.sp) }
-                            } else {
-                                OutlinedButton(
-                                    onClick = { vm.selectPreset(preset) },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(preset.label, fontSize = 12.sp) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fine-tune DSP Sliders
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Fine-Tune DSP", color = Color.White, fontWeight = FontWeight.SemiBold)
-                ParamSlider("Bass (90 Hz)", state.params.bassGainDb, -6f..6f, "dB") { v ->
-                    vm.updateParams { it.copy(bassGainDb = v) }
-                }
-                ParamSlider("Mid / Vokal", state.params.midGainDb, -6f..6f, "dB") { v ->
-                    vm.updateParams { it.copy(midGainDb = v) }
-                }
-                ParamSlider("Air / Treble", state.params.airGainDb, -6f..6f, "dB") { v ->
-                    vm.updateParams { it.copy(airGainDb = v) }
-                }
-                ParamSlider("Warmth / Drive", state.params.driveAmount, 0f..0.6f, "") { v ->
-                    vm.updateParams { it.copy(driveAmount = v) }
-                }
-                ParamSlider("Stereo Width", state.params.stereoWidth, 0.8f..1.5f, "x") { v ->
-                    vm.updateParams { it.copy(stereoWidth = v) }
-                }
-            }
-        }
-
-        Button(
-            onClick = { vm.runRemaster() },
-            enabled = state.analysis != null && !state.isProcessing,
-            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        ) {
+        // Header Brand: Remaster AI Mihar
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                if (state.isProcessing) "Memproses..." else "Remaster Sekarang",
-                color = Color.Black,
-                fontWeight = FontWeight.Bold
+                "Remaster AI Mihar",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = TextMain
+            )
+            Text(
+                "Studio mastering ringan • 100% offline di HP",
+                fontSize = 13.sp,
+                color = AccentCyan
             )
         }
 
-        // A/B Preview & Export
-        if (state.hasRemaster) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardBg),
-                shape = RoundedCornerShape(16.dp),
+        // Kartu 1: Pilih File
+        StudioCard {
+            Text(state.sourceName, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(state.statusText, color = TextMuted, fontSize = 12.sp)
+
+            state.analysis?.let { a ->
+                Text(
+                    "RMS: ${"%.1f".format(a.rmsDb)} dB  •  Peak: ${"%.1f".format(a.peakDb)} dB  •  Durasi: ${a.durationSec.roundToInt()} dtk",
+                    color = AccentViolet,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Button(
+                onClick = { pickAudio.launch(arrayOf("audio/*")) },
+                enabled = !state.isProcessing,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentCyan,
+                    contentColor = Color(0xFF06202B)
+                ),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Text("Pilih Lagu (MP3 / WAV / M4A)", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Kartu 2: Pemutar Audio (Selalu tampil begitu lagu siap, agar enak ukur selera!)
+        if (state.analysis != null) {
+            StudioCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("A/B Compare & Export", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { vm.switchAb(false) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (!state.playingMaster) "● Asli" else "Asli")
-                        }
-                        Button(
-                            onClick = { vm.switchAb(true) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (state.playingMaster) "● Remaster" else "Remaster")
-                        }
-                    }
+                    Text(
+                        if (state.playingMaster && state.hasRemaster) "Pemutar: Remaster" else "Pemutar: Lagu Asli",
+                        color = TextMain,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        "${formatTime(state.positionMs)} / ${formatTime(state.durationMs)}",
+                        color = AccentCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Slider(
+                    value = state.positionMs.toFloat(),
+                    onValueChange = { vm.seekTo(it.toInt()) },
+                    valueRange = 0f..state.durationMs.coerceAtLeast(1).toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = AccentEmerald,
+                        activeTrackColor = AccentEmerald,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                    )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Button(
                         onClick = { vm.togglePlayPause() },
-                        modifier = Modifier.fillMaxWidth()
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentViolet,
+                            contentColor = Color(0xFF1A0A2E)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (state.isPlaying) "Pause Preview" else "Play Preview")
+                        Text(
+                            if (state.isPlaying) "Pause" else "Play Preview",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                    OutlinedButton(
-                        onClick = { saveAudio.launch("remastered_${state.sourceName.substringBeforeLast('.')}.wav") },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Simpan Hasil (WAV 16-bit)")
+                    if (state.hasRemaster) {
+                        OutlinedButton(
+                            onClick = { vm.switchAb(!state.playingMaster) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                if (state.playingMaster) "Cek Asli" else "Cek Remaster",
+                                color = TextMain,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
         }
+
+        // Kartu 3: Preset Mastering
+        StudioCard {
+            Text("Preset Mastering", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            MasteringPreset.entries.chunked(2).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    row.forEach { preset ->
+                        val selected = preset == state.selectedPreset
+                        if (selected) {
+                            Button(
+                                onClick = { vm.selectPreset(preset) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AccentCyan,
+                                    contentColor = Color(0xFF06202B)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { vm.selectPreset(preset) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text(preset.label, fontSize = 12.sp, color = TextMain) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Kartu 4: Fine-Tune DSP Sliders
+        StudioCard {
+            Text("Atur Selera Suara (DSP)", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            ParamSlider("Bass (90 Hz)", state.params.bassGainDb, -6f..6f, "dB") { v ->
+                vm.updateParams { it.copy(bassGainDb = v) }
+            }
+            ParamSlider("Mid / Vokal", state.params.midGainDb, -6f..6f, "dB") { v ->
+                vm.updateParams { it.copy(midGainDb = v) }
+            }
+            ParamSlider("Air / Treble", state.params.airGainDb, -6f..6f, "dB") { v ->
+                vm.updateParams { it.copy(airGainDb = v) }
+            }
+            ParamSlider("Warmth / Drive", state.params.driveAmount, 0f..0.6f, "") { v ->
+                vm.updateParams { it.copy(driveAmount = v) }
+            }
+            ParamSlider("Stereo Width", state.params.stereoWidth, 0.8f..1.5f, "x") { v ->
+                vm.updateParams { it.copy(stereoWidth = v) }
+            }
+        }
+
+        // Tombol Utama: Remaster & Langsung Putar
+        Button(
+            onClick = { vm.runRemaster(autoPlay = true) },
+            enabled = state.analysis != null && !state.isProcessing,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = AccentEmerald,
+                contentColor = Color(0xFF052E1C)
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+        ) {
+            Text(
+                if (state.isProcessing) "Memproses..." else "Remaster & Dengarkan",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp
+            )
+        }
+
+        // Simpan Hasil
+        if (state.hasRemaster) {
+            OutlinedButton(
+                onClick = { saveAudio.launch("remaster_mihar_${state.sourceName.substringBeforeLast('.')}.wav") },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Text("Simpan Hasil (WAV 16-bit)", color = AccentCyan, fontWeight = FontWeight.Bold)
+            }
+        }
     }
+}
+
+@Composable
+private fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardBg, RoundedCornerShape(18.dp))
+            .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content
+    )
 }
 
 @Composable
@@ -261,11 +320,27 @@ private fun ParamSlider(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, color = Color.White, fontSize = 13.sp)
-            Text("${"%.1f".format(value)} $unit", color = Accent, fontSize = 13.sp)
+            Text(label, color = TextMain, fontSize = 13.sp)
+            Text("${"%.1f".format(value)} $unit", color = AccentCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = AccentCyan,
+                activeTrackColor = AccentViolet,
+                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+            )
+        )
     }
+}
+
+private fun formatTime(ms: Int): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return "%02d:%02d".format(min, sec)
 }
 
 private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {

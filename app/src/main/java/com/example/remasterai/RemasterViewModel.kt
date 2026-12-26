@@ -13,8 +13,11 @@ import com.example.remasterai.audio.MasteringParams
 import com.example.remasterai.audio.MasteringPreset
 import com.example.remasterai.audio.RemasterDspEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,10 +29,12 @@ data class RemasterUiState(
     val selectedPreset: MasteringPreset = MasteringPreset.AI_AUTO,
     val params: MasteringParams = MasteringParams(),
     val isProcessing: Boolean = false,
-    val statusText: String = "Pilih file lagu (MP3 / WAV / M4A) untuk mulai remaster.",
+    val statusText: String = "Pilih lagu (MP3 / WAV / M4A) untuk mulai remaster.",
     val hasRemaster: Boolean = false,
-    val playingMaster: Boolean = true,
-    val isPlaying: Boolean = false
+    val playingMaster: Boolean = false,
+    val isPlaying: Boolean = false,
+    val positionMs: Int = 0,
+    val durationMs: Int = 0
 )
 
 class RemasterViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,6 +46,7 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
     private var masteredFile: File? = null
     private var originalWavFile: File? = null
     private var player: MediaPlayer? = null
+    private var progressJob: Job? = null
 
     fun loadSong(uri: Uri, displayName: String) {
         stopPlayback()
@@ -49,6 +55,9 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
             sourceName = displayName,
             isProcessing = true,
             hasRemaster = false,
+            playingMaster = false,
+            positionMs = 0,
+            durationMs = 0,
             statusText = "Membaca & menganalisis spektrum lagu..."
         )
 
@@ -70,7 +79,8 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
                     selectedPreset = MasteringPreset.AI_AUTO,
                     params = aiParams,
                     isProcessing = false,
-                    statusText = "Analisis AI selesai! Tekan Remaster Sekarang."
+                    durationMs = (analysis.durationSec * 1000f).toInt(),
+                    statusText = "Siap diputar! Coba dengar lagu asli atau langsung Remaster."
                 )
             }.onFailure { err ->
                 _ui.value = _ui.value.copy(
@@ -95,9 +105,10 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
         _ui.value = _ui.value.copy(params = update(_ui.value.params))
     }
 
-    fun runRemaster() {
+    fun runRemaster(autoPlay: Boolean = false) {
         val audio = decoded ?: return
         val params = _ui.value.params
+        val resumePosMs = _ui.value.positionMs
         stopPlayback()
         _ui.value = _ui.value.copy(isProcessing = true, statusText = "Memproses remaster DSP...")
 
@@ -117,8 +128,11 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
                     isProcessing = false,
                     hasRemaster = true,
                     playingMaster = true,
-                    statusText = "Remaster selesai! Gunakan toggle A/B untuk membandingkan."
+                    statusText = "Remaster selesai! Pakai tombol Asli / Remaster untuk membandingkan."
                 )
+                if (autoPlay) {
+                    playFrom(playMaster = true, startMs = resumePosMs)
+                }
             }.onFailure { err ->
                 _ui.value = _ui.value.copy(
                     isProcessing = false,
@@ -131,41 +145,67 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
     fun togglePlayPause() {
         if (_ui.value.isPlaying) {
             player?.pause()
+            progressJob?.cancel()
             _ui.value = _ui.value.copy(isPlaying = false)
             return
         }
-        val target = if (_ui.value.playingMaster) masteredFile else originalWavFile
-        if (target == null || !target.exists()) return
-
-        if (player == null) {
-            player = MediaPlayer().apply {
-                setDataSource(target.absolutePath)
-                setOnCompletionListener {
-                    _ui.value = _ui.value.copy(isPlaying = false)
-                }
-                prepare()
-            }
-        }
-        player?.start()
-        _ui.value = _ui.value.copy(isPlaying = true)
+        val playMaster = _ui.value.playingMaster && _ui.value.hasRemaster
+        playFrom(playMaster = playMaster, startMs = _ui.value.positionMs)
     }
 
     fun switchAb(playMaster: Boolean) {
-        val currentPos = player?.currentPosition ?: 0
+        if (playMaster && !_ui.value.hasRemaster) return
+        val currentPos = player?.currentPosition ?: _ui.value.positionMs
         val wasPlaying = _ui.value.isPlaying
         stopPlayback()
-        _ui.value = _ui.value.copy(playingMaster = playMaster)
+        _ui.value = _ui.value.copy(playingMaster = playMaster, positionMs = currentPos)
+        if (wasPlaying) {
+            playFrom(playMaster = playMaster, startMs = currentPos)
+        }
+    }
 
+    fun seekTo(ms: Int) {
+        val clamped = ms.coerceIn(0, _ui.value.durationMs.coerceAtLeast(1))
+        _ui.value = _ui.value.copy(positionMs = clamped)
+        player?.seekTo(clamped)
+    }
+
+    private fun playFrom(playMaster: Boolean, startMs: Int) {
         val target = if (playMaster) masteredFile else originalWavFile
-        if (target != null && target.exists()) {
-            player = MediaPlayer().apply {
-                setDataSource(target.absolutePath)
-                setOnCompletionListener { _ui.value = _ui.value.copy(isPlaying = false) }
-                prepare()
-                seekTo(currentPos)
-                if (wasPlaying) start()
+        if (target == null || !target.exists()) return
+
+        player?.release()
+        player = MediaPlayer().apply {
+            setDataSource(target.absolutePath)
+            setOnCompletionListener {
+                progressJob?.cancel()
+                _ui.value = _ui.value.copy(isPlaying = false, positionMs = 0)
             }
-            _ui.value = _ui.value.copy(isPlaying = wasPlaying)
+            prepare()
+            val safeDuration = duration.coerceAtLeast(1)
+            val safeStart = startMs.coerceIn(0, safeDuration - 100)
+            if (safeStart > 0) seekTo(safeStart)
+            start()
+            _ui.value = _ui.value.copy(
+                playingMaster = playMaster,
+                isPlaying = true,
+                durationMs = safeDuration,
+                positionMs = safeStart
+            )
+        }
+        startProgressTicker()
+    }
+
+    private fun startProgressTicker() {
+        progressJob?.cancel()
+        progressJob = viewModelScope.launch {
+            while (isActive) {
+                val p = player ?: break
+                if (p.isPlaying) {
+                    _ui.value = _ui.value.copy(positionMs = p.currentPosition)
+                }
+                delay(250L)
+            }
         }
     }
 
@@ -187,6 +227,7 @@ class RemasterViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun stopPlayback() {
+        progressJob?.cancel()
         player?.release()
         player = null
         _ui.value = _ui.value.copy(isPlaying = false)
